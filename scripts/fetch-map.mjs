@@ -1,43 +1,13 @@
-// Downloads the main roads and the Nile of Greater Cairo from OpenStreetMap,
+// Reads the main roads and the Nile of Greater Cairo from an OpenStreetMap extract,
 // simplifies the lines and writes app/data/map.json for the app's own map.
 // Lines are stored as integers (degrees × 1e5), each point as a difference
 // from the previous one, which keeps the file small.
 
 import { writeFileSync, appendFileSync } from 'node:fs';
 
-const BBOX = { south: 29.8, west: 30.78, north: 30.27, east: 31.8 };
-const ENDPOINTS = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-];
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+import { readFeatures } from './osm-read.mjs';
 
-async function overpass(q, label) {
-  for (let attempt = 1; attempt <= 8; attempt++) {
-    const url = ENDPOINTS[(attempt - 1) % ENDPOINTS.length];
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': 'netqabel-fein-importer/1.0',
-        },
-        body: 'data=' + encodeURIComponent(q),
-        signal: AbortSignal.timeout(300_000),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
-      if (json.remark && /runtime error|timed out/i.test(json.remark)) throw new Error(json.remark);
-      return json.elements || [];
-    } catch (err) {
-      const wait = Math.min(60_000, 5_000 * attempt);
-      console.log(`  ${label}: attempt ${attempt} failed (${err.message}), retrying in ${wait / 1000}s`);
-      await sleep(wait);
-    }
-  }
-  throw new Error(`${label}: gave up`);
-}
+const INPUT = process.argv[2] || 'osm/lines.geojsonseq';
 
 // Douglas–Peucker simplification on [lng, lat] points.
 function simplify(pts, tol) {
@@ -85,20 +55,6 @@ function encode(pts) {
   return out;
 }
 
-function tiles(rows, cols) {
-  const out = [];
-  const h = (BBOX.north - BBOX.south) / rows;
-  const w = (BBOX.east - BBOX.west) / cols;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const s = BBOX.south + r * h;
-      const W = BBOX.west + c * w;
-      out.push(`${s.toFixed(4)},${W.toFixed(4)},${(s + h).toFixed(4)},${(W + w).toFixed(4)}`);
-    }
-  }
-  return out;
-}
-
 const CLASS = {
   motorway: 'major', trunk: 'major', primary: 'primary', secondary: 'secondary', tertiary: 'tertiary',
 };
@@ -106,29 +62,16 @@ const TOL = { major: 0.00012, primary: 0.00012, secondary: 0.00015, tertiary: 0.
 
 async function main() {
   const lines = { major: [], primary: [], secondary: [], tertiary: [], river: [] };
-  const seen = new Set();
-  const list = tiles(3, 4);
-  for (let i = 0; i < list.length; i++) {
-    const b = list[i];
-    const q = `[out:json][timeout:240];
-(
-  way["highway"~"^(motorway|trunk|primary|secondary|tertiary)$"](${b});
-  way["waterway"="river"](${b});
-);
-out geom;`;
-    const els = await overpass(q, `map tile ${i + 1}/${list.length}`);
-    for (const el of els) {
-      if (el.type !== 'way' || !el.geometry || seen.has(el.id)) continue;
-      seen.add(el.id);
-      const t = el.tags || {};
-      const cls = t.waterway === 'river' ? 'river' : CLASS[t.highway];
-      if (!cls) continue;
-      const pts = el.geometry.map((g) => [g.lon, g.lat]);
+  for await (const el of readFeatures(INPUT)) {
+    const t = el.tags;
+    const cls = t.waterway === 'river' ? 'river' : CLASS[t.highway];
+    if (!cls) continue;
+    const g = el.geometry;
+    const parts = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    for (const pts of parts) {
       const simple = simplify(pts, TOL[cls]);
       if (simple.length >= 2) lines[cls].push(encode(simple));
     }
-    console.log(`  map tile ${i + 1}/${list.length}: ${els.length} ways`);
-    await sleep(1500);
   }
 
   const counts = Object.fromEntries(Object.entries(lines).map(([k, v]) => [k, v.length]));

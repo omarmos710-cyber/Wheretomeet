@@ -21,7 +21,16 @@ jobs:
         with:
           node-version: 22
 
-      - name: Places from OpenStreetMap
+      - name: Install osmium
+        run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+
+      - name: Download the Egypt map file (Geofabrik)
+        run: curl -fsSL --retry 5 --retry-delay 20 -o egypt.osm.pbf https://download.geofabrik.de/africa/egypt-latest.osm.pbf
+
+      - name: Cut out Greater Cairo
+        run: bash scripts/extract.sh egypt.osm.pbf
+
+      - name: Places
         run: node scripts/fetch-places.mjs
 
       - name: Map (roads and the Nile)

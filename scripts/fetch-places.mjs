@@ -1,4 +1,4 @@
-// Downloads places in Greater Cairo from OpenStreetMap (Overpass API, free),
+// Reads places in Greater Cairo from an OpenStreetMap extract (Geofabrik, free),
 // maps them to our 4 categories, removes duplicates and writes app/data/places.json.
 // Needs Node 20+ and no npm packages. Run: node scripts/fetch-places.mjs
 
@@ -6,64 +6,10 @@ import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 
 // Greater Cairo: 6th of October / Zayed in the west to Madinaty / Shorouk in
 // the east, Helwan in the south to Obour in the north.
-const BBOX = { south: 29.82, west: 30.8, north: 30.25, east: 31.78 };
-const TILE_LAT = 0.07;
-const TILE_LNG = 0.14;
+import { readFeatures } from './osm-read.mjs';
 
-const ENDPOINTS = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-];
-
+const INPUT = process.argv[2] || 'osm/pois.geojsonseq';
 const AREAS = JSON.parse(readFileSync(new URL('../app/data/areas.json', import.meta.url)));
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function query(s, w, n, e) {
-  const b = `${s},${w},${n},${e}`;
-  return `[out:json][timeout:180];
-(
-  nwr["amenity"~"^(restaurant|fast_food|cafe|food_court|ice_cream|bar|cinema|theatre)$"](${b});
-  nwr["leisure"~"^(park|garden|bowling_alley|escape_game|amusement_arcade)$"](${b});
-  nwr["shop"="mall"](${b});
-  nwr["tourism"~"^(museum|attraction|viewpoint|gallery)$"](${b});
-  nwr["historic"](${b});
-);
-out center tags;`;
-}
-
-async function fetchTile(q, label) {
-  let attempt = 0;
-  while (attempt < 8) {
-    const url = ENDPOINTS[attempt % ENDPOINTS.length];
-    attempt++;
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': 'netqabel-fein-importer/1.0',
-        },
-        body: 'data=' + encodeURIComponent(q),
-        signal: AbortSignal.timeout(240_000),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.remark && /runtime error|timed out/i.test(json.remark)) {
-          throw new Error('overpass remark: ' + json.remark);
-        }
-        return json.elements || [];
-      }
-      throw new Error(`HTTP ${res.status}`);
-    } catch (err) {
-      const wait = Math.min(60_000, 5_000 * attempt);
-      console.log(`  ${label}: attempt ${attempt} failed (${err.message}), retrying in ${wait / 1000}s`);
-      await sleep(wait);
-    }
-  }
-  throw new Error(`${label}: gave up after ${attempt} attempts`);
-}
 
 // ---------- mapping OSM tags to our categories ----------
 
@@ -151,59 +97,40 @@ function richness(p) {
 // ---------- main ----------
 
 async function main() {
-  const tiles = [];
-  for (let s = BBOX.south; s < BBOX.north - 1e-9; s += TILE_LAT) {
-    for (let w = BBOX.west; w < BBOX.east - 1e-9; w += TILE_LNG) {
-      tiles.push([
-        +s.toFixed(4), +w.toFixed(4),
-        +Math.min(s + TILE_LAT, BBOX.north).toFixed(4),
-        +Math.min(w + TILE_LNG, BBOX.east).toFixed(4),
-      ]);
-    }
-  }
-  console.log(`Fetching ${tiles.length} tiles from OpenStreetMap…`);
-
+  console.log(`Reading ${INPUT}…`);
   const seen = new Map(); // osm id -> place
   let rawCount = 0;
   let skippedNoName = 0;
   let skippedPrivate = 0;
 
-  for (let i = 0; i < tiles.length; i++) {
-    const [s, w, n, e] = tiles[i];
-    const label = `tile ${i + 1}/${tiles.length}`;
-    const elements = await fetchTile(query(s, w, n, e), label);
-    rawCount += elements.length;
-    for (const el of elements) {
-      const id = `${el.type}/${el.id}`;
-      if (seen.has(id)) continue;
-      const t = el.tags || {};
-      const cls = classify(t);
-      if (!cls) continue;
-      if (['private', 'no'].includes(t.access)) { skippedPrivate++; continue; }
-      const nm = names(t);
-      if (!nm.display) { skippedNoName++; continue; }
-      const lat = el.lat ?? el.center?.lat;
-      const lng = el.lon ?? el.center?.lon;
-      if (lat == null || lng == null) continue;
-      seen.set(id, {
-        id,
-        name: nm.display,
-        en: nm.en,
-        ar: nm.ar,
-        raw: nm.raw,
-        category: cls[0],
-        kind: cls[1],
-        lat: +lat.toFixed(6),
-        lng: +lng.toFixed(6),
-        cuisine: (t.cuisine || '').replace(/_/g, ' '),
-        opening_hours: t.opening_hours || '',
-        website: cleanUrl(t.website || t['contact:website']),
-        phone: t.phone || t['contact:phone'] || t['contact:mobile'] || '',
-      });
-    }
-    console.log(`  ${label}: ${elements.length} raw, ${seen.size} kept so far`);
-    await sleep(1500);
+  for await (const el of readFeatures(INPUT)) {
+    rawCount++;
+    const id = el.id;
+    if (seen.has(id)) continue;
+    const t = el.tags;
+    const cls = classify(t);
+    if (!cls) continue;
+    if (['private', 'no'].includes(t.access)) { skippedPrivate++; continue; }
+    const nm = names(t);
+    if (!nm.display) { skippedNoName++; continue; }
+    const { lat, lng } = el;
+    seen.set(id, {
+      id,
+      name: nm.display,
+      en: nm.en,
+      ar: nm.ar,
+      raw: nm.raw,
+      category: cls[0],
+      kind: cls[1],
+      lat: +lat.toFixed(6),
+      lng: +lng.toFixed(6),
+      cuisine: (t.cuisine || '').replace(/_/g, ' '),
+      opening_hours: t.opening_hours || '',
+      website: cleanUrl(t.website || t['contact:website']),
+      phone: t.phone || t['contact:phone'] || t['contact:mobile'] || '',
+    });
   }
+  console.log(`${rawCount} OSM objects, ${seen.size} matching places`);
 
   // De-duplicate: same normalized name (any of display/en/ar) within 50 m.
   const places = [...seen.values()];
@@ -260,7 +187,7 @@ async function main() {
 
   const stats = {
     updated: new Date().toISOString().slice(0, 10),
-    tiles: tiles.length, rawCount, skippedNoName, skippedPrivate, dupes,
+    rawCount, skippedNoName, skippedPrivate, dupes,
     total: kept.length, counts,
   };
   writeFileSync('app/data/stats.json', JSON.stringify(stats, null, 2) + '\n');
@@ -269,7 +196,7 @@ async function main() {
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY,
       `### Places from OpenStreetMap\n\n` +
-      `- ${tiles.length} map tiles, ${rawCount} raw objects\n` +
+      `- ${rawCount} OpenStreetMap objects read\n` +
       `- skipped ${skippedNoName} without a name, ${skippedPrivate} private\n` +
       `- removed ${dupes} duplicates\n` +
       `- **${kept.length} places**\n\n` +
