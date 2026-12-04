@@ -1,0 +1,49 @@
+name: Build data
+
+on:
+  workflow_dispatch:        # the "Run workflow" button
+  schedule:
+    - cron: '17 3 1 * *'    # 03:17 UTC on the 1st of every month
+
+concurrency: build-data
+
+permissions:
+  contents: write           # lets the job save the new data files in the repo
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Places from OpenStreetMap
+        run: node scripts/fetch-places.mjs
+
+      - name: Map (roads and the Nile)
+        continue-on-error: true
+        run: node scripts/fetch-map.mjs
+
+      - name: Travel times (OSRM)
+        continue-on-error: true
+        run: node scripts/build-matrix.mjs
+
+      - name: Save the data in the repository
+        run: |
+          git config user.name "netqabel-fein-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/data
+          if git diff --cached --quiet; then
+            echo "No changes." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git commit -m "Update places, map and travel times"
+          for i in 1 2 3; do
+            git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && exit 0
+            sleep 5
+          done
+          exit 1

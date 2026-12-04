@@ -1,8 +1,8 @@
 // Downloads places in Greater Cairo from OpenStreetMap (Overpass API, free),
-// maps them to our 4 categories, removes duplicates and writes out/places.csv.
+// maps them to our 4 categories, removes duplicates and writes app/data/places.json.
 // Needs Node 20+ and no npm packages. Run: node scripts/fetch-places.mjs
 
-import { mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 
 // Greater Cairo: 6th of October / Zayed in the west to Madinaty / Shorouk in
 // the east, Helwan in the south to Obour in the north.
@@ -16,7 +16,7 @@ const ENDPOINTS = [
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
 
-const AREAS = JSON.parse(readFileSync(new URL('../data/areas.json', import.meta.url)));
+const AREAS = JSON.parse(readFileSync(new URL('../app/data/areas.json', import.meta.url)));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -128,13 +128,13 @@ function distM(a, b) {
 }
 
 function nearestArea(p) {
-  let best = null;
+  let best = 0;
   let bestD = Infinity;
-  for (const a of AREAS) {
+  AREAS.forEach((a, i) => {
     const d = distM(p, a);
-    if (d < bestD) { bestD = d; best = a; }
-  }
-  return bestD <= 7000 ? best.name : '';
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return best;
 }
 
 function cleanUrl(u) {
@@ -245,31 +245,37 @@ async function main() {
   for (const p of kept) counts[p.category]++;
 
   if (kept.length < 500) {
-    throw new Error(`Only ${kept.length} places found — something is wrong, not loading.`);
+    throw new Error(`Only ${kept.length} places found — something is wrong, not saving.`);
   }
 
-  const esc = (v) => {
-    const s = String(v ?? '');
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const cols = ['id', 'name', 'en', 'ar', 'category', 'kind', 'lat', 'lng',
-    'cuisine', 'opening_hours', 'website', 'phone', 'area'];
-  const header = 'id,name,name_en,name_ar,category,kind,lat,lng,cuisine,opening_hours,website,phone,area';
-  const lines = [header, ...kept.map((p) => cols.map((c) => esc(p[c])).join(','))];
-  mkdirSync('out', { recursive: true });
-  writeFileSync('out/places.csv', lines.join('\n') + '\n');
+  // One record per line: [name, arabic name, category, lat, lng, kind,
+  // cuisine, nearest area index, opening hours]
+  const CATS = ['food', 'cafe', 'fun', 'tour'];
+  kept.sort((a, b) => a.lat - b.lat || a.lng - b.lng);
+  const rows = kept.map((p) => JSON.stringify([
+    p.name, p.ar && p.ar !== p.name ? p.ar : '', CATS.indexOf(p.category),
+    +p.lat.toFixed(5), +p.lng.toFixed(5), p.kind, p.cuisine, p.area, p.opening_hours,
+  ]));
+  writeFileSync('app/data/places.json', '[\n' + rows.join(',\n') + '\n]\n');
 
-  const stats = { tiles: tiles.length, rawCount, skippedNoName, skippedPrivate, dupes, total: kept.length, counts };
-  writeFileSync('out/stats.json', JSON.stringify(stats, null, 2));
+  const stats = {
+    updated: new Date().toISOString().slice(0, 10),
+    tiles: tiles.length, rawCount, skippedNoName, skippedPrivate, dupes,
+    total: kept.length, counts,
+  };
+  writeFileSync('app/data/stats.json', JSON.stringify(stats, null, 2) + '\n');
   console.log(stats);
 
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-      `### Downloaded from OpenStreetMap\n\n` +
+      `### Places from OpenStreetMap\n\n` +
       `- ${tiles.length} map tiles, ${rawCount} raw objects\n` +
       `- skipped ${skippedNoName} without a name, ${skippedPrivate} private\n` +
       `- removed ${dupes} duplicates\n` +
-      `- **${kept.length} places ready to load**\n\n`);
+      `- **${kept.length} places**\n\n` +
+      `| Category | Places |\n|---|---:|\n` +
+      `| Eat | ${counts.food} |\n| Coffee | ${counts.cafe} |\n` +
+      `| Wander | ${counts.fun} |\n| Explore | ${counts.tour} |\n\n`);
   }
 }
 
