@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Netqabel Fein</title>
+<meta name="theme-color" content="#fbfaf8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151514" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;1,9..144,300&family=Manrope:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<style>
+/*
+VOICE: a fine city magazine. Quiet, exact, classy.
+IDEA: a printed city map with a paper card laid on top of it.
+PICTURE: the map of Cairo, edge to edge: friends, routes, one pine dot.
+COLOUR and TYPE: paper, ink, hairlines, one deep pine. Fraunces 300 + Manrope.
+LAYOUT: full-screen map, wordmark top-left, a floating card at the bottom.
+*/
+:root{
+  --paper:#fbfaf8;--land:#eeece7;--road:#ffffff;--nile:#d5dcdb;--ink:#161616;
+  --muted:#8a877f;--hair:#e7e3db;--pine:#1f4d45;--pine-halo:rgba(31,77,69,.16);
+  --shadow:0 12px 32px rgba(22,22,22,.08),0 1px 3px rgba(22,22,22,.06);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme=light]){
+    --paper:#151514;--land:#1b1b19;--road:#252523;--nile:#26302f;--ink:#ece9e3;
+    --muted:#8c8a84;--hair:#2c2b28;--pine:#7fb3a6;--pine-halo:rgba(127,179,166,.18);
+    --shadow:0 12px 32px rgba(0,0,0,.4),0 1px 3px rgba(0,0,0,.3);color-scheme:dark;
+  }
+}
+:root[data-theme=dark]{
+  --paper:#151514;--land:#1b1b19;--road:#252523;--nile:#26302f;--ink:#ece9e3;
+  --muted:#8c8a84;--hair:#2c2b28;--pine:#7fb3a6;--pine-halo:rgba(127,179,166,.18);
+  --shadow:0 12px 32px rgba(0,0,0,.4),0 1px 3px rgba(0,0,0,.3);color-scheme:dark;
+}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--land);color:var(--ink)}
+body{font:400 15px/1.45 Manrope,system-ui,sans-serif;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
+.serif{font-family:Fraunces,Georgia,serif;font-weight:300;letter-spacing:-.02em}
+i,.it{font-style:italic}
+
+#map{position:fixed;inset:0;background:var(--land)}
+#map.pinning .maplibregl-canvas{cursor:crosshair}
+
+.top{position:fixed;top:0;left:0;right:0;z-index:5;display:flex;justify-content:space-between;align-items:baseline;
+  padding:calc(14px + env(safe-area-inset-top)) 18px 0;pointer-events:none}
+.mark{font-family:Fraunces,Georgia,serif;font-weight:300;font-size:21px;letter-spacing:-.02em;line-height:1;
+  text-shadow:0 0 6px var(--land),0 0 2px var(--land)}
+.count{font-size:12px;color:var(--muted);text-shadow:0 0 4px var(--land)}
+
+.card{position:fixed;z-index:10;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));
+  max-height:66vh;max-height:66dvh;overflow-y:auto;overscroll-behavior:contain;
+  background:var(--paper);border:1px solid var(--hair);border-radius:6px;box-shadow:var(--shadow);
+  padding:16px 20px 20px}
+@media (min-width:700px){.card{right:auto;width:440px;left:24px;bottom:24px}}
+.fade{animation:fade .4s ease both}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.fade{animation:none}}
+
+.bar{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:var(--muted);
+  padding-bottom:10px;border-bottom:1px solid var(--hair);margin-bottom:18px}
+.bar button{color:var(--muted);min-height:24px}
+h1{font-family:Fraunces,Georgia,serif;font-weight:300;letter-spacing:-.02em;line-height:1.05;font-size:34px;margin:0 0 12px}
+
+/* step 1 */
+.person{display:grid;grid-template-columns:28px minmax(0,1fr) auto;grid-template-areas:"n name x" ". area mode";
+  column-gap:8px;padding:12px 0 10px;border-bottom:1px solid var(--hair)}
+.person .n{grid-area:n;font-family:Fraunces,Georgia,serif;font-weight:300;color:var(--muted);font-size:15px;padding-top:2px}
+.person input{grid-area:name;font:500 16px/1.3 Manrope,system-ui,sans-serif;color:var(--ink);background:none;border:0;
+  border-bottom:1px solid transparent;padding:0 0 2px;width:100%;border-radius:0}
+.person input:focus{outline:none;border-bottom-color:var(--ink)}
+.person input::placeholder{color:var(--muted)}
+.person .area{grid-area:area;justify-self:start;color:var(--muted);font-size:14px;text-decoration:underline;
+  text-decoration-thickness:1px;text-underline-offset:3px;padding:6px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.person .x{grid-area:x;color:var(--muted);font-size:19px;line-height:1;padding:0 2px 0 12px;min-height:28px}
+.person .mode{grid-area:mode;display:flex;gap:14px;align-items:center}
+.mode button{font-size:13px;color:var(--muted);padding:6px 0;text-decoration:none}
+.mode button[aria-pressed=true]{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
+.add{color:var(--muted);padding:14px 0 4px;font-size:14px}
+
+.go{display:flex;justify-content:space-between;align-items:center;width:100%;margin-top:20px;
+  background:var(--ink);color:var(--paper);border-radius:2px;padding:16px 18px;font-weight:500;min-height:52px}
+.go:disabled{opacity:.3;cursor:default}
+.hint{font-size:12px;color:var(--muted);margin:10px 0 0}
+.credit{font-size:11px;color:var(--muted);margin:14px 0 0}
+.credit a{color:inherit}
+
+/* step 2 */
+.opt{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;
+  padding:13px 0;border-bottom:1px solid var(--hair)}
+.opt .t{font-family:Fraunces,Georgia,serif;font-weight:300;font-size:24px;letter-spacing:-.02em;line-height:1.1;display:block}
+.opt .d{font-size:13px;color:var(--muted);display:block;margin-top:2px}
+.opt .c{width:14px;height:14px;border:1px solid var(--ink);border-radius:50%}
+.opt[aria-pressed=true] .t{font-style:italic}
+.opt[aria-pressed=true] .c{background:var(--ink)}
+
+/* step 3 */
+.venue{font-family:Fraunces,Georgia,serif;font-weight:300;letter-spacing:-.02em;line-height:1.02;
+  font-size:clamp(38px,11vw,46px);margin:0;overflow-wrap:anywhere}
+.meta{font-size:13px;color:var(--muted);margin:8px 0 18px}
+.trip{display:grid;grid-template-columns:84px minmax(0,1fr) 46px;align-items:center;gap:12px;padding:7px 0}
+.trip .who{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trip .line{height:1px;background:var(--ink)}
+.trip .m{font-family:Fraunces,Georgia,serif;font-weight:300;font-size:19px;text-align:right;white-space:nowrap}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0 6px;padding-top:16px;border-top:1px solid var(--hair)}
+.stats b{display:block;font-family:Fraunces,Georgia,serif;font-weight:300;font-size:38px;letter-spacing:-.02em;line-height:1;white-space:nowrap}
+.stats b small{font-size:17px;margin-left:4px}
+.stats span{font-size:12px;color:var(--muted)}
+.kick{font-size:12px;color:var(--muted);margin:22px 0 2px;padding-bottom:8px;border-bottom:1px solid var(--hair)}
+.alt{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:8px;align-items:baseline;width:100%;
+  padding:11px 0;border-bottom:1px solid var(--hair)}
+.alt .n{font-family:Fraunces,Georgia,serif;font-weight:300;color:var(--muted);font-size:15px}
+.alt .t{font-family:Fraunces,Georgia,serif;font-weight:300;font-size:19px;letter-spacing:-.01em;line-height:1.15;display:block}
+.alt .s{font-size:12px;color:var(--muted);display:block;margin-top:2px}
+.alt .r{font-family:Fraunces,Georgia,serif;font-weight:300;color:var(--muted);font-size:15px;white-space:nowrap}
+.alt[aria-pressed=true] .t{font-style:italic}
+.alt[aria-pressed=true] .n{color:var(--pine)}
+.acts{display:flex;align-items:center;gap:18px;margin-top:20px}
+.acts a{color:var(--muted);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;font-size:14px;white-space:nowrap}
+.acts .go{margin:0;flex:1}
+.note{font-size:12px;color:var(--muted);margin:10px 0 0;min-height:1em}
+.copybox{width:100%;margin-top:10px;font:13px/1.4 Manrope,system-ui,sans-serif;color:var(--ink);background:none;
+  border:1px solid var(--hair);border-radius:2px;padding:10px;resize:none}
+.empty{color:var(--muted);margin:8px 0 0}
+
+/* picker */
+.picker{position:fixed;inset:0;z-index:20;background:color-mix(in srgb,var(--land) 35%,transparent);
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.picker[hidden]{display:none}
+.sheet{position:absolute;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));top:calc(56px + env(safe-area-inset-top));
+  display:flex;flex-direction:column;background:var(--paper);border:1px solid var(--hair);border-radius:6px;box-shadow:var(--shadow);padding:16px 20px 0}
+@media (min-width:700px){.sheet{right:auto;width:440px;left:24px;bottom:24px}}
+.sheet input{font:400 16px Manrope,system-ui,sans-serif;color:var(--ink);background:none;border:0;border-bottom:1px solid var(--ink);
+  border-radius:0;padding:6px 0 8px;width:100%;margin-bottom:6px}
+.sheet input:focus{outline:none}
+.sheet input::placeholder{color:var(--muted)}
+.list{overflow-y:auto;flex:1;padding-bottom:16px;overscroll-behavior:contain}
+.grp{font-size:12px;color:var(--muted);padding:18px 0 6px}
+.ar{display:flex;align-items:center;gap:10px;width:100%;padding:9px 0;border-bottom:1px solid var(--hair);
+  font-family:Fraunces,Georgia,serif;font-weight:300;font-size:19px;letter-spacing:-.01em;line-height:1.2}
+.ar[aria-selected=true]{font-style:italic}
+.ar[aria-selected=true]::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--pine)}
+.ar.pin{font-family:Manrope,system-ui,sans-serif;font-size:14px;color:var(--muted);text-decoration:underline;
+  text-decoration-thickness:1px;text-underline-offset:3px;border:0;padding:12px 0 2px}
+
+/* map markers */
+.fm{display:flex;align-items:center;gap:6px;pointer-events:none}
+.fm i{width:8px;height:8px;border-radius:50%;background:var(--ink);flex:none}
+.lbl{font:500 11px Manrope,system-ui,sans-serif;font-style:normal;color:var(--ink);white-space:nowrap;
+  text-shadow:-1px -1px 0 var(--land),1px -1px 0 var(--land),-1px 1px 0 var(--land),1px 1px 0 var(--land),0 0 4px var(--land)}
+.mp{display:flex;flex-direction:column;align-items:center;pointer-events:none}
+.mp .v{font-family:Fraunces,Georgia,serif;font-weight:300;font-style:italic;font-size:17px;color:var(--ink);white-space:nowrap;margin-bottom:9px;
+  text-shadow:-1px -1px 0 var(--land),1px -1px 0 var(--land),-1px 1px 0 var(--land),1px 1px 0 var(--land),0 0 6px var(--land)}
+.mp .d{width:12px;height:12px;border-radius:50%;background:var(--pine);box-shadow:0 0 0 9px var(--pine-halo),0 0 0 18px color-mix(in srgb,var(--pine-halo) 45%,transparent)}
+.om{width:22px;height:22px;border-radius:50%;background:var(--paper);border:1px solid var(--ink);display:grid;place-items:center;
+  font:300 12px Fraunces,Georgia,serif;color:var(--ink);cursor:pointer}
+.al{font:400 10px Manrope,system-ui,sans-serif;color:var(--muted);white-space:nowrap;pointer-events:none;letter-spacing:.01em;
+  text-shadow:0 0 3px var(--land),0 0 3px var(--land)}
+#map.far .al{display:none}
+.maplibregl-ctrl-attrib{display:none}
+</style>
+</head>
+<body>
+<div id="map" class="far" aria-label="Map of Cairo"></div>
+<header class="top">
+  <div class="mark">Netqabel <i>Fein</i></div>
+  <div class="count" id="count"></div>
+</header>
+<section class="card" id="card" aria-live="polite">
+  <div class="bar"><span>Tonight's meetup</span><span>01 / 03</span></div>
+  <h1>Who's <i>coming?</i></h1>
+  <p class="hint" id="loading">Loading Cairo…</p>
+</section>
+<div class="picker" id="picker" hidden>
+  <div class="sheet" role="dialog" aria-label="Choose a starting area">
+    <div class="bar"><span id="pickFor">Starting point</span><button data-act="pick-close">Close</button></div>
+    <input id="pickSearch" type="search" placeholder="Search areas" autocomplete="off">
+    <div class="list" id="pickList"></div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+{
+// ---------- tuning ----------
+const T = {
+  carBase: 4,          // parking, walking to the door
+  transitBase: 14,     // walking to the stop, waiting
+  traffic: 1.3,        // Cairo traffic on top of free-flow driving times
+  transitSlower: 1.7,  // transit is this much slower than driving
+  roadFactor: 1.3,     // road distance ≈ straight line × 1.3
+  localMinPerKm: 2.2,  // short local streets (~27 km/h free-flow)
+  estMinPerKm: 1.5,    // longer trips when no OSRM time (~40 km/h free-flow)
+  gapWeight: 0.6,
+  shortlist: 60,
+};
+const CATS = ['food', 'cafe', 'fun', 'tour'];
+const PLANS = [
+  { id: 'food', t: 'Eat', d: 'Restaurants, street food, a long dinner' },
+  { id: 'cafe', t: 'Coffee', d: 'Cafés and ice cream, a slow afternoon' },
+  { id: 'fun', t: 'Wander', d: 'Parks, walks, malls, cinema, bowling, escape rooms' },
+  { id: 'tour', t: 'Explore', d: 'Landmarks, museums, galleries, old Cairo' },
+];
+const KIND = {
+  restaurant: 'Restaurant', fast_food: 'Fast food', food_court: 'Food court', bar: 'Bar', cafe: 'Café',
+  ice_cream: 'Ice cream', cinema: 'Cinema', theatre: 'Theatre', mall: 'Mall', park: 'Park', garden: 'Garden',
+  bowling_alley: 'Bowling', escape_game: 'Escape room', amusement_arcade: 'Arcade', museum: 'Museum',
+  attraction: 'Landmark', viewpoint: 'Viewpoint', gallery: 'Gallery', historic: 'Historic site',
+};
+const GROUPS = ['East', 'Central', 'Giza & West'];
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- helpers ----------
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+const lastItalic = (text) => {
+  const s = String(text).trim();
+  const k = s.lastIndexOf(' ');
+  return k < 0 ? `<i>${esc(s)}</i>` : `${esc(s.slice(0, k))} <i>${esc(s.slice(k + 1))}</i>`;
+};
+function km(aLat, aLng, bLat, bLng) {
+  const r = Math.PI / 180;
+  const dLat = (bLat - aLat) * r;
+  const dLng = (bLng - aLng) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin(dLng / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// ---------- state ----------
+let AREAS = [];
+let PLACES = [];   // {name, ar, cat, lat, lng, kind, cuisine, area, cell}
+let MX = null;     // {cells, N, min: Uint8Array, key: Map}
+let step = 1;
+let people = [];
+let plans = new Set(['food', 'cafe']);
+let results = null; // {list:[{p, times, max, min, score}], sel}
+let pickIdx = -1;
+let pinIdx = -1;
+let nextId = 1;
+
+function defaults() {
+  return [
+    { name: 'Nour', area: 'zamalek', mode: 'car' },
+    { name: 'Karim', area: 'nasr-city', mode: 'transit' },
+    { name: 'Salma', area: 'sheikh-zayed', mode: 'car' },
+  ];
+}
+function load() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('nf-group') || 'null'); } catch (e) { saved = null; }
+  const list = saved && Array.isArray(saved.people) && saved.people.length >= 2 ? saved.people : defaults();
+  people = list.slice(0, 8).map((p) => ({
+    id: nextId++, name: String(p.name || ''), mode: p.mode === 'transit' ? 'transit' : 'car',
+    area: typeof p.area === 'string' ? p.area : null,
+    pin: p.pin && isFinite(p.pin.lat) && isFinite(p.pin.lng) ? { lat: +p.pin.lat, lng: +p.pin.lng } : null,
+  }));
+  if (saved && Array.isArray(saved.plans)) {
+    const ok = saved.plans.filter((x) => CATS.includes(x));
+    if (ok.length) plans = new Set(ok);
+  }
+}
+function save() {
+  try {
+    localStorage.setItem('nf-group', JSON.stringify({
+      people: people.map(({ name, area, pin, mode }) => ({ name, area, pin, mode })),
+      plans: [...plans],
+    }));
+  } catch (e) { /* storage unavailable: fine */ }
+}
+
+const areaById = (id) => AREAS.find((a) => a.id === id);
+function origin(p) {
+  if (p.pin) return p.pin;
+  const a = areaById(p.area);
+  return a ? { lat: a.lat, lng: a.lng } : null;
+}
+function nearestAreaIdx(lat, lng) {
+  let best = 0, bd = Infinity;
+  AREAS.forEach((a, i) => { const d = km(lat, lng, a.lat, a.lng); if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+function areaLabel(p) {
+  if (p.pin) {
+    const a = AREAS[nearestAreaIdx(p.pin.lat, p.pin.lng)];
+    return a ? `Pinned near ${a.name}` : 'Pinned on the map';
+  }
+  const a = areaById(p.area);
+  return a ? a.name : 'Choose area';
+}
+const displayName = (p, i) => (p.name.trim() || `Friend ${i + 1}`);
+
+// ---------- travel time ----------
+function cellOf(lat, lng) {
+  if (!MX) return -1;
+  const k = `${Math.floor(lat / MX.cellLat)}:${Math.floor(lng / MX.cellLng)}`;
+  if (MX.key.has(k)) return MX.key.get(k);
+  let best = -1, bd = Infinity;
+  MX.cells.forEach((c, i) => { const d = km(lat, lng, c[2], c[3]); if (d < bd) { bd = d; best = i; } });
+  return bd < 6 ? best : -1;
+}
+// Free-flow driving minutes between two points.
+function drive(o, oc, d, dc) {
+  const straight = km(o.lat, o.lng, d.lat, d.lng);
+  if (MX && oc >= 0 && dc >= 0 && oc !== dc) {
+    const m = MX.min[oc * MX.N + dc];
+    if (m !== 255) {
+      const co = MX.cells[oc], cd = MX.cells[dc];
+      const hop = km(o.lat, o.lng, co[2], co[3]) + km(d.lat, d.lng, cd[2], cd[3]);
+      return m + hop * T.roadFactor * T.localMinPerKm;
+    }
+  }
+  const road = straight * T.roadFactor;
+  return road < 3 ? road * T.localMinPerKm : 3 * T.localMinPerKm + (road - 3) * T.estMinPerKm;
+}
+function minutesFor(person, place) {
+  const o = person._o;
+  const tf = (AREAS[person._a].traffic + AREAS[place.area].traffic) / 2;
+  const free = drive(o, person._c, place, place.cell) * tf * T.traffic;
+  const t = person.mode === 'transit' ? T.transitBase + free * T.transitSlower : T.carBase + free;
+  return Math.max(3, Math.round(t));
+}
+
+function solve() {
+  const group = people.map((p) => ({ ...p, _o: origin(p) }));
+  for (const g of group) { g._a = nearestAreaIdx(g._o.lat, g._o.lng); g._c = cellOf(g._o.lat, g._o.lng); }
+  const lats = group.map((g) => g._o.lat), lngs = group.map((g) => g._o.lng);
+  const span = Math.max(Math.max(...lats) - Math.min(...lats), Math.max(...lngs) - Math.min(...lngs));
+  const cats = new Set([...plans].map((c) => CATS.indexOf(c)));
+  let pool = [];
+  for (const grow of [1, 2.5, 6]) {
+    const buf = Math.max(0.03, span * 0.15) * grow;
+    const s = Math.min(...lats) - buf, n = Math.max(...lats) + buf;
+    const w = Math.min(...lngs) - buf, e = Math.max(...lngs) + buf;
+    pool = PLACES.filter((p) => cats.has(p.cat) && p.lat >= s && p.lat <= n && p.lng >= w && p.lng <= e);
+    if (pool.length >= 5) break;
+  }
+  if (!pool.length) return { list: [], sel: 0 };
+  // Pre-filter on straight-line fairness, then use real travel times.
+  const quick = pool.map((p) => {
+    const t = group.map((g) => km(g._o.lat, g._o.lng, p.lat, p.lng) * (g.mode === 'transit' ? T.transitSlower : 1) * AREAS[g._a].traffic);
+    const mx = Math.max(...t), mn = Math.min(...t);
+    return { p, s: mx + T.gapWeight * (mx - mn) };
+  }).sort((a, b) => a.s - b.s).slice(0, T.shortlist);
+  const scored = quick.map(({ p }) => {
+    const times = group.map((g) => minutesFor(g, p));
+    const max = Math.max(...times), min = Math.min(...times);
+    const ratingBonus = 0; // no free rating source: rank by fairness only
+    return { p, times, max, min, score: max + T.gapWeight * (max - min) - ratingBonus };
+  }).sort((a, b) => a.score - b.score || a.p.name.localeCompare(b.p.name));
+  // Best place, then 4 alternatives that are not next door to each other.
+  const list = [];
+  for (const r of scored) {
+    if (list.some((x) => km(x.p.lat, x.p.lng, r.p.lat, r.p.lng) < 0.25 || x.p.name === r.p.name)) continue;
+    list.push(r);
+    if (list.length === 5) break;
+  }
+  return { list, sel: 0 };
+}
+
+// ---------- rendering ----------
+const card = $('#card');
+function setCount() {
+  $('#count').textContent = `${people.length} friends`;
+}
+function ready() {
+  return people.length >= 2 && people.every((p) => origin(p));
+}
+function render(fade = true) {
+  setCount();
+  let html = '';
+  if (pinIdx >= 0) {
+    html = `<div class="bar"><span>Pin on the map</span><button data-act="pin-cancel">Cancel</button></div>
+      <h1>Tap where <i>${esc(displayName(people[pinIdx], pinIdx))}</i> starts.</h1>
+      <p class="hint">Move and zoom the map first if you need to.</p>`;
+  } else if (step === 1) {
+    html = `<div class="bar"><span>Tonight's meetup</span><span>01 / 03</span></div>
+      <h1>Who's <i>coming?</i></h1>
+      ${people.map((p, i) => `
+        <div class="person" data-i="${i}">
+          <span class="n">${pad(i + 1)}</span>
+          <input value="${esc(p.name)}" placeholder="Friend ${i + 1}" maxlength="24" data-act="name" aria-label="Name of person ${i + 1}">
+          <button class="x" data-act="remove" aria-label="Remove ${esc(displayName(p, i))}" ${people.length <= 2 ? 'disabled style="visibility:hidden"' : ''}>×</button>
+          <button class="area" data-act="pick">${esc(areaLabel(p))}</button>
+          <span class="mode">
+            <button data-act="mode" data-v="car" aria-pressed="${p.mode === 'car'}">Car</button>
+            <button data-act="mode" data-v="transit" aria-pressed="${p.mode === 'transit'}">Transit</button>
+          </span>
+        </div>`).join('')}
+      ${people.length < 8 ? '<button class="add" data-act="add">+ Add someone</button>' : ''}
+      <button class="go" data-act="to2" ${ready() ? '' : 'disabled'}><span>What's the plan</span><span>→</span></button>
+      ${ready() ? '' : '<p class="hint">Choose a starting point for everyone.</p>'}
+      <p class="credit">Places and map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors · driving times by OSRM</p>`;
+  } else if (step === 2) {
+    html = `<div class="bar"><button data-act="to1">← The group</button><span>02 / 03</span></div>
+      <h1>What's the <i>plan?</i></h1>
+      ${PLANS.map((o) => `
+        <button class="opt" data-act="plan" data-v="${o.id}" aria-pressed="${plans.has(o.id)}">
+          <span><span class="t">${o.t}</span><span class="d">${o.d}</span></span><span class="c"></span>
+        </button>`).join('')}
+      <button class="go" data-act="to3" ${plans.size ? '' : 'disabled'}><span>Find the fairest place</span><span>→</span></button>`;
+  } else {
+    html = renderResults();
+  }
+  card.innerHTML = html;
+  if (fade) { card.classList.remove('fade'); void card.offsetWidth; card.classList.add('fade'); }
+  drawMap();
+}
+function metaOf(p) {
+  const bits = [KIND[p.kind] || ''];
+  if (p.cuisine) bits.push(p.cuisine.split(/[;,]/).slice(0, 2).map((c) => c.trim().replace(/^./, (x) => x.toUpperCase())).join(', '));
+  const a = AREAS[p.area];
+  if (a && km(p.lat, p.lng, a.lat, a.lng) < 7) bits.push(a.name);
+  return bits.filter(Boolean).join(' · ');
+}
+const mapsUrl = (p) => `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
+function renderResults() {
+  const head = `<div class="bar"><button data-act="to2">← The plan</button><span>03 / 03</span></div>`;
+  if (!results || !results.list.length) {
+    return head + `<h1>Nothing <i>nearby.</i></h1><p class="empty">No places of this kind between you. Try adding another plan.</p>`;
+  }
+  const r = results.list[results.sel];
+  const scale = Math.max(...r.times);
+  return head + `
+    <h2 class="venue" dir="auto">${lastItalic(r.p.name)}</h2>
+    <p class="meta">${esc(metaOf(r.p))}${r.p.ar ? ` · <span dir="rtl">${esc(r.p.ar)}</span>` : ''}</p>
+    ${people.map((pp, i) => `
+      <div class="trip"><span class="who">${esc(displayName(pp, i))}</span>
+        <span class="line" style="width:${Math.max(4, (r.times[i] / scale) * 100).toFixed(1)}%"></span>
+        <span class="m">${r.times[i]}′</span></div>`).join('')}
+    <div class="stats">
+      <div><b>${r.max}<small>min</small></b><span>Longest trip</span></div>
+      <div><b>${r.max - r.min}<small>min</small></b><span>Gap between you</span></div>
+    </div>
+    <div class="kick">Also worth it</div>
+    ${results.list.map((x, i) => `
+      <button class="alt" data-act="sel" data-v="${i}" aria-pressed="${i === results.sel}">
+        <span class="n">${pad(i + 1)}</span>
+        <span><span class="t" dir="auto">${esc(x.p.name)}</span><span class="s">${esc(metaOf(x.p))}</span></span>
+        <span class="r">${x.max}′</span>
+      </button>`).join('')}
+    <div class="acts">
+      <a href="${mapsUrl(r.p)}" target="_blank" rel="noopener">Open in Maps</a>
+      <button class="go" data-act="send"><span>Send to the group</span><span>→</span></button>
+    </div>
+    <p class="note" id="note"></p>`;
+}
+
+function message() {
+  const r = results.list[results.sel];
+  const a = AREAS[r.p.area];
+  const where = a && km(r.p.lat, r.p.lng, a.lat, a.lng) < 7 ? `, ${a.name}` : '';
+  const times = people.map((p, i) => `${displayName(p, i)} ${r.times[i]} min`).join(' · ');
+  return `Let's meet at ${r.p.name}${where}.\n${times}\n${mapsUrl(r.p)}`;
+}
+async function send(btn) {
+  const text = message();
+  const note = $('#note');
+  const inFrame = window.self !== window.top;
+  if (!inFrame && navigator.share) {
+    try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    note.textContent = 'Copied. Paste it in your group chat.';
+    btn.firstElementChild.textContent = 'Copied';
+    setTimeout(() => { if (btn.isConnected) btn.firstElementChild.textContent = 'Send to the group'; }, 2500);
+  } catch (e) {
+    note.textContent = 'Copy this message:';
+    if (!$('.copybox')) {
+      const ta = document.createElement('textarea');
+      ta.className = 'copybox'; ta.rows = 4; ta.readOnly = true; ta.value = text;
+      note.after(ta); ta.focus(); ta.select();
+    }
+  }
+}
+
+// ---------- events ----------
+card.addEventListener('input', (e) => {
+  if (e.target.dataset.act !== 'name') return;
+  const i = +e.target.closest('.person').dataset.i;
+  people[i].name = e.target.value;
+  save();
+  drawFriends();
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b || b.disabled) return;
+  const act = b.dataset.act;
+  const row = b.closest('.person');
+  const i = row ? +row.dataset.i : -1;
+  if (act === 'name') return;
+  if (act === 'mode') { people[i].mode = b.dataset.v; save(); render(false); }
+  else if (act === 'remove') { people.splice(i, 1); save(); render(false); }
+  else if (act === 'add') { people.push({ id: nextId++, name: '', area: null, pin: null, mode: 'car' }); save(); render(false); openPicker(people.length - 1); }
+  else if (act === 'pick') openPicker(i);
+  else if (act === 'pick-close') closePicker();
+  else if (act === 'area') {
+    const p = people[pickIdx];
+    p.area = b.dataset.v; p.pin = null; closePicker(); save(); render(false);
+  } else if (act === 'pin') { pinIdx = pickIdx; closePicker(); document.getElementById('map').classList.add('pinning'); render(); }
+  else if (act === 'pin-cancel') { pinIdx = -1; document.getElementById('map').classList.remove('pinning'); render(); }
+  else if (act === 'to1') { step = 1; results = null; render(); }
+  else if (act === 'to2') { step = 2; results = null; render(); }
+  else if (act === 'plan') { const v = b.dataset.v; plans.has(v) ? plans.delete(v) : plans.add(v); save(); render(false); }
+  else if (act === 'to3') { results = solve(); step = 3; render(); card.scrollTop = 0; }
+  else if (act === 'sel') { results.sel = +b.dataset.v; render(false); card.scrollTop = 0; }
+  else if (act === 'send') send(b);
+});
+
+// ---------- area picker ----------
+const picker = $('#picker');
+function openPicker(i) {
+  pickIdx = i;
+  $('#pickFor').textContent = `Starting point · ${displayName(people[i], i)}`;
+  $('#pickSearch').value = '';
+  fillPicker('');
+  picker.hidden = false;
+}
+function closePicker() { picker.hidden = true; pickIdx = -1; }
+function fillPicker(q) {
+  const s = q.trim().toLowerCase();
+  const cur = pickIdx >= 0 ? people[pickIdx] : null;
+  let html = s ? '' : '<button class="ar pin" data-act="pin">Pin on the map instead</button>';
+  for (const g of GROUPS) {
+    const rows = AREAS.filter((a) => a.group === g && (!s || a.name.toLowerCase().includes(s)));
+    if (!rows.length) continue;
+    html += `<div class="grp">${esc(g)}</div>` + rows.map((a) =>
+      `<button class="ar" data-act="area" data-v="${esc(a.id)}" aria-selected="${!!cur && !cur.pin && cur.area === a.id}">${esc(a.name)}</button>`).join('');
+  }
+  if (s && !html) html = '<p class="empty">No area by that name. Try “Pin on the map”.</p><button class="ar pin" data-act="pin">Pin on the map instead</button>';
+  $('#pickList').innerHTML = html;
+}
+$('#pickSearch').addEventListener('input', (e) => fillPicker(e.target.value));
+picker.addEventListener('click', (e) => { if (e.target === picker) closePicker(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !picker.hidden) closePicker(); });
+
+// ---------- map ----------
+let map = null;
+let mapReady = false;
+const markers = { friends: [], venue: [], areas: [] };
+
+function decodeLines(data) {
+  const feats = [];
+  for (const [cls, lines] of Object.entries(data.lines)) {
+    for (const enc of lines) {
+      const coords = [];
+      let x = 0, y = 0;
+      for (let k = 0; k < enc.length; k += 2) { x += enc[k]; y += enc[k + 1]; coords.push([x / data.scale, y / data.scale]); }
+      feats.push({ type: 'Feature', properties: { c: cls }, geometry: { type: 'LineString', coordinates: coords } });
+    }
+  }
+  return { type: 'FeatureCollection', features: feats };
+}
+const W = (stops) => ['interpolate', ['exponential', 1.6], ['zoom'], ...stops];
+function initMap(lines) {
+  if (!window.maplibregl) return;
+  const empty = { type: 'FeatureCollection', features: [] };
+  map = new maplibregl.Map({
+    container: 'map',
+    attributionControl: false,
+    center: [31.24, 30.04], zoom: 9.6, minZoom: 7, maxZoom: 17,
+    pitchWithRotate: false, dragRotate: false,
+    style: {
+      version: 8,
+      sources: { lines: { type: 'geojson', data: lines || empty }, routes: { type: 'geojson', data: empty } },
+      layers: [
+        { id: 'land', type: 'background', paint: { 'background-color': cssVar('--land') } },
+        { id: 'nile', type: 'line', source: 'lines', filter: ['==', ['get', 'c'], 'river'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': cssVar('--nile'), 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 8, 1.2, 16, 190] } },
+        { id: 'tertiary', type: 'line', source: 'lines', minzoom: 12, filter: ['==', ['get', 'c'], 'tertiary'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': cssVar('--road'), 'line-width': W([12, 0.6, 16, 5]) } },
+        { id: 'secondary', type: 'line', source: 'lines', minzoom: 10, filter: ['==', ['get', 'c'], 'secondary'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': cssVar('--road'), 'line-width': W([10, 0.4, 12, 1.1, 16, 7]) } },
+        { id: 'primary', type: 'line', source: 'lines', filter: ['==', ['get', 'c'], 'primary'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': cssVar('--road'), 'line-width': W([9, 0.6, 12, 1.8, 16, 9]) } },
+        { id: 'major', type: 'line', source: 'lines', filter: ['==', ['get', 'c'], 'major'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': cssVar('--road'), 'line-width': W([9, 1.1, 12, 2.6, 16, 12]) } },
+        { id: 'routes', type: 'line', source: 'routes', layout: { 'line-cap': 'round' },
+          paint: { 'line-color': cssVar('--ink'), 'line-opacity': 0.28, 'line-width': 1.2 } },
+      ],
+    },
+  });
+  map.on('load', () => {
+    mapReady = true;
+    for (const a of AREAS) {
+      const el = document.createElement('div');
+      el.className = 'al'; el.textContent = a.name.replace(/^New Cairo — /, '').replace(/ — .*/, '');
+      markers.areas.push(new maplibregl.Marker({ element: el }).setLngLat([a.lng, a.lat]).addTo(map));
+    }
+    drawMap();
+  });
+  map.on('zoom', () => document.getElementById('map').classList.toggle('far', map.getZoom() < 10.8));
+  map.on('click', (e) => {
+    if (pinIdx < 0) return;
+    const p = people[pinIdx];
+    p.pin = { lat: +e.lngLat.lat.toFixed(5), lng: +e.lngLat.lng.toFixed(5) };
+    pinIdx = -1;
+    document.getElementById('map').classList.remove('pinning');
+    save(); render();
+  });
+}
+function applyTheme() {
+  if (!mapReady) return;
+  map.setPaintProperty('land', 'background-color', cssVar('--land'));
+  map.setPaintProperty('nile', 'line-color', cssVar('--nile'));
+  for (const id of ['tertiary', 'secondary', 'primary', 'major']) map.setPaintProperty(id, 'line-color', cssVar('--road'));
+  map.setPaintProperty('routes', 'line-color', cssVar('--ink'));
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+function clear(list) { while (list.length) list.pop().remove(); }
+function drawFriends() {
+  if (!mapReady) return;
+  clear(markers.friends);
+  people.forEach((p, i) => {
+    const o = origin(p);
+    if (!o) return;
+    const el = document.createElement('div');
+    el.className = 'fm';
+    el.innerHTML = '<i></i><span class="lbl"></span>';
+    el.lastChild.textContent = displayName(p, i);
+    markers.friends.push(new maplibregl.Marker({ element: el, anchor: 'left', offset: [-4, 0] }).setLngLat([o.lng, o.lat]).addTo(map));
+  });
+}
+function curve(a, b) {
+  // A gentle arc: quadratic Bézier with the control point pushed sideways.
+  const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const cx = mx - dy * 0.18, cy = my + dx * 0.18;
+  const pts = [];
+  for (let t = 0; t <= 1.0001; t += 1 / 32) {
+    const u = 1 - t;
+    pts.push([u * u * a[0] + 2 * u * t * cx + t * t * b[0], u * u * a[1] + 2 * u * t * cy + t * t * b[1]]);
+  }
+  return pts;
+}
+function drawMap() {
+  if (!mapReady) return;
+  drawFriends();
+  clear(markers.venue);
+  const routes = { type: 'FeatureCollection', features: [] };
+  if (step === 3 && results && results.list.length && pinIdx < 0) {
+    const r = results.list[results.sel];
+    for (const p of people) {
+      const o = origin(p);
+      routes.features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: curve([o.lng, o.lat], [r.p.lng, r.p.lat]) } });
+    }
+    results.list.forEach((x, i) => {
+      if (i === results.sel) return;
+      const el = document.createElement('button');
+      el.className = 'om'; el.textContent = i + 1; el.dataset.act = 'sel'; el.dataset.v = i;
+      el.setAttribute('aria-label', `Option ${i + 1}: ${x.p.name}`);
+      markers.venue.push(new maplibregl.Marker({ element: el }).setLngLat([x.p.lng, x.p.lat]).addTo(map));
+    });
+    const el = document.createElement('div');
+    el.className = 'mp';
+    el.innerHTML = '<div class="v" dir="auto"></div><div class="d"></div>';
+    el.firstChild.textContent = r.p.name;
+    markers.venue.push(new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, 6] }).setLngLat([r.p.lng, r.p.lat]).addTo(map));
+  }
+  map.getSource('routes').setData(routes);
+  fit();
+}
+let fitTimer = 0;
+function fit() {
+  if (!mapReady) return;
+  clearTimeout(fitTimer);
+  fitTimer = setTimeout(() => {
+    const pts = people.map(origin).filter(Boolean).map((o) => [o.lng, o.lat]);
+    if (step === 3 && results && results.list.length) for (const x of results.list) pts.push([x.p.lng, x.p.lat]);
+    if (!pts.length) pts.push([30.95, 29.95], [31.65, 30.15]);
+    const b = new maplibregl.LngLatBounds(pts[0], pts[0]);
+    pts.forEach((p) => b.extend(p));
+    const h = window.innerHeight;
+    const cardTop = card.getBoundingClientRect().top;
+    const wide = window.innerWidth >= 700;
+    const bottom = wide ? 40 : Math.max(40, Math.min(h - cardTop + 24, h - 160));
+    const left = wide ? card.getBoundingClientRect().right + 40 : 36;
+    map.fitBounds(b, {
+      padding: { top: 76, bottom, left, right: 56 },
+      maxZoom: 14.5, duration: reduceMotion ? 0 : 400,
+    });
+  }, 60);
+}
+new ResizeObserver(fit).observe(card);
+window.addEventListener('resize', fit);
+
+// ---------- data ----------
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ' ' + r.status);
+  return r.json();
+}
+async function start() {
+  load();
+  setCount();
+  try {
+    AREAS = await getJSON('data/areas.json');
+  } catch (e) {
+    $('#loading').textContent = 'Could not load the app data. Try again in a minute.';
+    return;
+  }
+  const [places, matrix, lines] = await Promise.all([
+    getJSON('data/places.json').catch(() => []),
+    getJSON('data/matrix.json').catch(() => null),
+    getJSON('data/map.json').catch(() => null),
+  ]);
+  if (matrix) {
+    const bin = atob(matrix.minutes);
+    const min = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) min[k] = bin.charCodeAt(k);
+    MX = { cells: matrix.cells, N: matrix.cells.length, min, cellLat: matrix.cellLat, cellLng: matrix.cellLng,
+      key: new Map(matrix.cells.map((c, k) => [`${c[0]}:${c[1]}`, k])) };
+  }
+  PLACES = places.map((r) => ({
+    name: r[0], ar: r[1], cat: r[2], lat: r[3], lng: r[4], kind: r[5], cuisine: r[6],
+    area: r[7] < AREAS.length ? r[7] : nearestAreaIdx(r[3], r[4]), hours: r[8],
+  }));
+  for (const p of PLACES) p.cell = cellOf(p.lat, p.lng);
+  people.forEach((p) => { if (p.area && !areaById(p.area)) p.area = null; });
+  initMap(lines ? decodeLines(lines) : null);
+  render();
+}
+start();
+if ('serviceWorker' in navigator && window.self === window.top && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+}
+</script>
+</body>
+</html>
