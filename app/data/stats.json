@@ -1,0 +1,14 @@
+{
+  "updated": "2026-12-04",
+  "rawCount": 25074,
+  "skippedNoName": 21234,
+  "skippedPrivate": 80,
+  "dupes": 648,
+  "total": 2287,
+  "counts": {
+    "food": 1045,
+    "cafe": 438,
+    "fun": 355,
+    "tour": 449
+  }
+}
