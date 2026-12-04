@@ -4,8 +4,6 @@ Finds the fairest place in Cairo for a group of friends to meet: the place
 where the longest trip is as short as possible and nobody travels much more
 than the others.
 
-**Setup (phone only):** see [SETUP.md](SETUP.md).
-
 ## How it works
 
 Everything is static: no server, no database, no API keys, no cost.
